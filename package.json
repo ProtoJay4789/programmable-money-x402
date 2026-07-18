@@ -1,0 +1,10 @@
+{
+  "name": "programmable-money-x402",
+  "version": "0.0.1",
+  "private": true,
+  "description": "x402 payment gateway with Circle USDC settlement",
+  "scripts": {
+    "dev:gateway": "cd gateway && npm run dev",
+    "dev:agent": "cd sdk && npm run dev"
+  }
+}
