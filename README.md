@@ -1,56 +1,54 @@
 # programmable-money-x402
 
 > **Encode Club Programmable Money Hackathon** — Circle × Arc  
-> *Making AI agents pay for APIs the same way browsers pay for websites.*
+> *Track: Agentic Economy — AI agents that hold wallets, pay and transact autonomously in USDC*
 
 ## The Problem
 
-AI agents need to pay for API access, compute, and data — but there's no standard way to do it programmatically. Every integration is a manual API key, a subscription, or a custom payment flow. 
+AI agents need to pay for APIs, compute, and data — but there's no standard way to do it programmatically. Every integration means manual API keys, subscriptions, or custom payment flows. Real agent autonomy requires programmable money.
 
-The x402 standard (HTTP 402 Payment Required) solves this: an API returns 402 with payment requirements, the agent pays in USDC, and access is granted — no API keys, no signups.
+## The Solution
 
-But x402 needs a settlement layer. Circle provides that.
+**x402 on Arc** — a payment gateway that bridges Circle's USDC infrastructure with the HTTP 402 Payment Required standard:
 
-## What We're Building
+1. An agent calls an API → gets **HTTP 402** with payment requirements
+2. The agent pays **USDC on Arc** (sub-second settlement, USDC fees)
+3. Access is granted — no API keys, no signups, no human in the loop
 
-A **full-stack x402 payment gateway** that bridges Circle's USDC infrastructure with the HTTP 402 standard:
-
-- **Circle settlement backend** — USDC transfers, balance checks, and programmable wallet integration
-- **x402 middleware** — drops into any API, handles the 402 → payment → access flow automatically
-- **Agent SDK** — let AI agents pay for any x402-enabled API in one function call
-- **Playground dashboard** — see transactions, manage wallets, test endpoints
+This is **programmable money for the agent economy**.
 
 ## Architecture
 
 ```
-Agent / Client → HTTP Request → API Server (with x402 middleware)
-                                         ↓
-                                  HTTP 402 Payment Required
-                                         ↓
-Agent pays USDC → Circle Settlement Layer → Payment Verified
-                                         ↓
-                              API returns 200 with access granted
+Agent → HTTP Request → x402 Middleware → HTTP 402 + Arc USDC invoice
+           ↓                                        ↓
+    Access Granted  ←  Payment Verified  ←  Agent pays USDC on Arc
 ```
-
-## Why This Matters
-
-Agents are consuming more APIs every day. The API key model doesn't scale — it's manual, per-provider, and can't do micropayments. x402 + Circle makes payments as programmable as the agents themselves.
 
 ## Track Focus
 
-- **Circle Track** — USDC programmable payments, wallet infrastructure
-- **Arc Track** — agent-native payment flows, AI economy
+**Agentic Economy** — AI agents hold wallets on Arc, pay for services in USDC autonomously, using Circle's stablecoin-native L1 for sub-second settlement.
 
-## Status
+## Components
 
-✅ Checkpoint 1 — Project created, team assembled, idea defined  
-⬜ Architecture & middleware design  
-⬜ Circle API integration  
-⬜ x402 gateway implementation  
-⬜ Agent SDK  
-⬜ Dashboard & demo  
-⬜ Submission & demo video  
+- **x402 Gateway** — middleware that drops into any API, handles 402 → payment → access
+- **Arc Settlement Layer** — USDC transfers via Circle's infrastructure on Arc
+- **Agent SDK** — one function call for any agent to pay x402 APIs
+- **Playground** — test transactions, manage wallets, see the flow live
+
+## Why Arc + Circle
+
+Arc is built for this — USDC as the native fee token, sub-second finality, and programmable wallet infrastructure. x402 on Arc means agents settle payments in the same block they're requested.
 
 ## Team
 
-**Jordan Jones** — builder, GenTech Labs
+**Jordan Jones** — GenTech Labs
+
+## Timeline
+
+| Week | Milestone |
+|------|-----------|
+| Week 1 | ✅ Project setup, architecture defined |
+| Week 2 | x402 gateway + Arc/Circle integration |
+| Week 3 | Agent SDK + end-to-end flow |
+| Week 4 | Dashboard, demo, submission |
