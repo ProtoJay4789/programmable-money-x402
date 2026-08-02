@@ -2,6 +2,7 @@
 
 > **Encode Club Programmable Money Hackathon** — Circle × Arc  
 > *Track: Agentic Economy — AI agents that hold wallets, pay and transact autonomously in USDC*
+> **Repo (public):** https://github.com/Gentech-Labs/programmable-money-x402
 
 ## The Problem
 
