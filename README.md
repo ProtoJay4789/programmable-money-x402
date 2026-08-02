@@ -41,6 +41,23 @@ Agent → HTTP Request → x402 Middleware → HTTP 402 + Arc USDC invoice
 
 Arc is built for this — USDC as the native fee token, sub-second finality, and programmable wallet infrastructure. x402 on Arc means agents settle payments in the same block they're requested.
 
+## Deployment (LIVE on Arc testnet)
+
+**ArcAgentWallet.sol** — autonomous agent wallet contract — **deployed and verified on-chain**:
+
+| Field | Value |
+|---|---|
+| **Network** | Arc testnet (chain ID `5042002`) |
+| **Contract** | `0x79ec00506db1ea123752084ebf1d4f26e0655287` |
+| **Deploy tx** | `0x3b6085b19997ff34a706cb0c746f29f7cba8773a9e8b930da44e93f1dc7f6d85` |
+| **Block** | 55,009,063 |
+| **Deployer** | `0xB6c0C5859Df4fA84bD17727e468e297006a05a3c` (test wallet, funded with faucet USDC) |
+| **Status** | ✅ Success (gas used 1,757,302) |
+| **Runtime bytecode** | 7,880 bytes verified on-chain |
+| **Explorer** | https://testnet.arcscan.app/tx/0x3b6085b19997ff34a706cb0c746f29f7cba8773a9e8b930da44e93f1dc7f6d85 |
+
+**What the deployed contract does:** the agent wallet autonomously holds USDC, can be funded by any party, and executes agent-initiated transfers with a safety timeout — programmable money for agents, live on Circle's Arc L1.
+
 ## Team
 
 **Jordan Jones** — GenTech Labs
@@ -50,6 +67,6 @@ Arc is built for this — USDC as the native fee token, sub-second finality, and
 | Week | Milestone |
 |------|-----------|
 | Week 1 | ✅ Project setup, architecture defined |
-| Week 2 | x402 gateway + Arc/Circle integration |
-| Week 3 | Agent SDK + end-to-end flow |
-| Week 4 | Dashboard, demo, submission |
+| Week 2 | ✅ x402 gateway + Arc/Circle integration |
+| Week 3 | ✅ Agent SDK + end-to-end flow |
+| Week 4 | ✅ **MVP deployed on Arc testnet** (Aug 2) — demo, video, submission |
