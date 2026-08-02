@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Arc x402 Playground — GenTech Labs</title>
+<style>
+  :root { --bg:#0b0f14; --card:#131a22; --border:#233040; --accent:#00D4AA; --text:#e6edf3; --muted:#8b98a5; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:var(--bg); color:var(--text); font-family:ui-monospace,SFMono-Regular,Menlo,monospace; min-height:100vh; }
+  .wrap { max-width:860px; margin:0 auto; padding:40px 20px; }
+  h1 { font-size:22px; margin-bottom:6px; }
+  .sub { color:var(--muted); font-size:13px; margin-bottom:28px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:18px; margin-bottom:16px; }
+  .row { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-bottom:12px; }
+  label { font-size:12px; color:var(--muted); min-width:90px; }
+  select, input { background:#0d141b; border:1px solid var(--border); color:var(--text); padding:8px 10px; border-radius:6px; font-family:inherit; font-size:13px; }
+  button { background:var(--accent); color:#06120e; border:none; padding:9px 18px; border-radius:6px; font-weight:700; cursor:pointer; font-family:inherit; }
+  button:hover { filter:brightness(1.1); }
+  pre { background:#0d141b; border:1px solid var(--border); border-radius:8px; padding:14px; overflow:auto; font-size:12px; line-height:1.5; white-space:pre-wrap; word-break:break-all; }
+  .ok { color:var(--accent); }
+  .err { color:#ff6b6b; }
+  .badge { display:inline-block; padding:2px 8px; border-radius:4px; font-size:11px; background:#1a2430; color:var(--muted); margin-left:8px; }
+  .step { font-size:12px; color:var(--muted); margin-bottom:8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>⚡ Arc x402 Playground</h1>
+  <div class="sub">Programmable money for the agent economy — 402 challenge → USDC settlement on Arc → paid response.</div>
+
+  <div class="card">
+    <div class="row">
+      <label>Endpoint</label>
+      <select id="endpoint">
+        <option value="/v1/price?symbol=ETH&tier=standard">/v1/price (ETH, standard)</option>
+        <option value="/v1/price?symbol=BTC&tier=micro">/v1/price (BTC, micro)</option>
+        <option value="/v1/analyze?address=0x1234567890abcdef1234567890abcdef12345678&tier=standard">/v1/analyze (wallet)</option>
+        <option value="/v1/stream?topic=market&tier=standard">/v1/stream (tab)</option>
+      </select>
+    </div>
+    <div class="row">
+      <label>Gateway</label>
+      <input id="gw" value="http://localhost:8088" style="flex:1">
+      <button onclick="run()">Run →</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="step" id="step1">Step 1: Call without payment…</div>
+    <pre id="out1">—</pre>
+  </div>
+  <div class="card">
+    <div class="step">Step 2: 402 challenge received → client signs proof</div>
+    <pre id="out2">—</pre>
+  </div>
+  <div class="card">
+    <div class="step">Step 3: Retry with Authorization: x402 &lt;proof&gt;</div>
+    <pre id="out3">—</pre>
+  </div>
+
+  <div class="sub" style="margin-top:20px">Simulation mode — no real USDC moves. Swap in Q402 / Coinbase CDP for mainnet.</div>
+</div>
+
+<script>
+async function run() {
+  const gw = document.getElementById('gw').value.replace(/\/$/, '');
+  const ep = document.getElementById('endpoint').value;
+  const url = gw + ep;
+
+  document.getElementById('step1').textContent = 'Step 1: GET ' + ep + ' (no payment header)…';
+  document.getElementById('out1').textContent = '—';
+  document.getElementById('out2').textContent = '—';
+  document.getElementById('out3').textContent = '—';
+
+  try {
+    // Step 1: first call → expect 402
+    let resp = await fetch(url, { headers: { Accept: 'application/json' } });
+    let body = await resp.text();
+    document.getElementById('out1').textContent =
+      'HTTP ' + resp.status + '\n' + body.slice(0, 600);
+    if (resp.status !== 402) { document.getElementById('step1').textContent += ' ⚠️ (expected 402)'; return; }
+
+    // Step 2: ask the gateway to simulate a payment proof
+    let challenge;
+    try { challenge = JSON.parse(body); } catch { challenge = { payment: {} }; }
+    const amt = challenge?.payment?.amount || '0.001';
+    let sim = await fetch(gw + '/v1/simulate-pay', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ amount: amt, recipient: '0x0000000000000000000000000000000000000001', validAfter: 0, validBefore: 0, nonce: '' })
+    });
+    let simBody = await sim.json();
+    document.getElementById('out2').textContent =
+      'amount: ' + amt + ' USDC (Arc)\nproof: ' + (simBody.proof?.signature || '').slice(0, 40) + '…';
+
+    // Step 3: retry with the x402 header
+    const authHeader = simBody.authorization_header;
+    let resp2 = await fetch(url, { headers: { Authorization: authHeader, Accept: 'application/json' } });
+    document.getElementById('out3').textContent =
+      'HTTP ' + resp2.status + '\n' + (await resp2.text()).slice(0, 800);
+  } catch (e) {
+    document.getElementById('out1').textContent = 'ERROR: ' + e.message;
+  }
+}
+</script>
+</body>
+</html>
