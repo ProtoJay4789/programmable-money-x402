@@ -311,7 +311,27 @@ def test_a_fixed_input_that_cannot_cover_the_invoice_is_flagged_not_hidden():
 
     assert raised.value.quote is not None
     assert raised.value.quote.covers_shortfall is False
-    assert any("covers shortfall: NO" in line for line in raised.value.quote.review_lines())
+    assert any(
+        "covers shortfall at the guaranteed minimum output: NO" in line
+        for line in raised.value.quote.review_lines()
+    )
+
+
+def test_coverage_is_judged_on_the_guaranteed_minimum_not_the_expected_output():
+    """expected 26.7894 covers 26.70; the signed minimum 26.655453 does not."""
+    gateway = FakeGateway(challenge(amount="26.7"))
+    chain = FakeChain(usdc=0, eurc=25_000_000)
+    peach = FakePeach()
+    client = make_client(gateway, chain, provider=make_provider(peach))
+
+    with pytest.raises(InsufficientUSDC) as raised:
+        client.get_paid("/v1/price")
+
+    quote = raised.value.quote
+    assert quote is not None
+    assert quote.expect_amount_out_usdc > Decimal("26.7")
+    assert quote.min_amount_out_usdc < Decimal("26.7")
+    assert quote.covers_shortfall is False
 
 
 def test_shortfall_without_a_provider_reports_no_quote():
@@ -407,11 +427,8 @@ def test_a_quote_timeout_degrades_to_a_shortfall_without_a_quote():
     [
         challenge(chain="arc-devnet", chain_id=999),
         challenge(token="EURC"),
-        {"version": "x402-v1"},
-        {"version": "x402-v1", "payment": {"chain": "arc-mainnet", "chain_id": 5042, "token": "USDC"}},
-        {"version": "x402-v1", "payment": {"chain": "arc-mainnet", "chain_id": 5042, "token": "USDC", "amount": 1.5}},
     ],
-    ids=["unknown-chain", "non-usdc-token", "no-payment", "no-amount", "float-amount"],
+    ids=["unknown-chain", "non-usdc-token"],
 )
 def test_an_unreadable_challenge_degrades_and_the_request_proceeds(bad_challenge):
     gateway = FakeGateway(bad_challenge)
@@ -423,6 +440,19 @@ def test_an_unreadable_challenge_degrades_and_the_request_proceeds(bad_challenge
     assert chain.calls == []
 
 
+@pytest.mark.parametrize("amount", ["-1", "0", "abc", "NaN", "Infinity", 0, -5, 1.5, True])
+def test_an_amount_that_cannot_be_paid_is_not_signed(amount):
+    gateway = FakeGateway(
+        {"version": "x402-v1", "payment": {"chain": "arc-mainnet", "chain_id": 5042, "token": "USDC", "amount": amount}}
+    )
+    chain = FakeChain(usdc=0)
+    client = make_client(gateway, chain)
+
+    with pytest.raises(PaymentRequired):
+        client.get_paid("/v1/price")
+    assert len(gateway.requests) == 1  # nothing was signed or sent
+
+
 def test_a_challenge_on_another_chain_than_the_client_is_not_measured():
     gateway = FakeGateway(challenge(chain="arc-mainnet", chain_id=5042))
     chain = FakeChain(chain_id=5042002, usdc=0)
@@ -430,21 +460,82 @@ def test_a_challenge_on_another_chain_than_the_client_is_not_measured():
 
     assert client.get_paid("/v1/price") == {"paid": True}
     assert isinstance(client.last_funding_error, FundingPreflightUnavailable)
-    assert "chain 5042" in str(client.last_funding_error)
+    assert "arc-mainnet" in str(client.last_funding_error)
+
+
+def test_a_challenge_on_another_chain_than_the_wallet_is_not_measured():
+    """No client network configured: the challenge picks the chain, the wallet reads another."""
+    gateway = FakeGateway(challenge(chain="arc-testnet", chain_id=5042002))
+    chain = FakeChain(chain_id=5042, usdc=0)
+    wallet = ERC20Reader(PAYER, ARC_MAINNET, client=httpx.Client(transport=httpx.MockTransport(chain)))
+    client = X402Client(BASE_URL, SELLER, wallet=wallet, transport=httpx.MockTransport(gateway))
+
+    assert client.get_paid("/v1/price") == {"paid": True}
+    assert isinstance(client.last_funding_error, FundingPreflightUnavailable)
+    assert "refusing to compare balances across chains" in str(client.last_funding_error)
+    assert chain.calls == []
+
+
+def test_a_challenge_with_no_amount_is_refused_rather_than_signed_with_a_default():
+    gateway = FakeGateway(
+        {"version": "x402-v1", "payment": {"chain": "arc-mainnet", "chain_id": 5042, "token": "USDC"}}
+    )
+    client = X402Client(BASE_URL, SELLER, transport=httpx.MockTransport(gateway))
+
+    with pytest.raises(PaymentRequired):
+        client.get_paid("/v1/price")
+    assert len(gateway.requests) == 1
+
+
+def test_a_challenge_without_a_payment_object_records_a_preflight_error():
+    gateway = FakeGateway({"version": "x402-v1"})
+    chain = FakeChain(usdc=0)
+    client = make_client(gateway, chain)
+
+    with pytest.raises(PaymentRequired):
+        client.get_paid("/v1/price")
+    assert isinstance(client.last_funding_error, FundingPreflightUnavailable)
+    assert chain.calls == []
 
 
 # --- amounts and units --------------------------------------------------------
 
 
-def test_the_challenge_decimals_field_is_honoured():
-    gateway = FakeGateway(challenge(amount="0.5", decimals=8))
+def test_a_matching_decimals_field_is_accepted_and_the_chain_units_are_used():
+    gateway = FakeGateway(challenge(amount="0.5", decimals=6))
     chain = FakeChain(usdc=0, eurc=25_000_000)
     client = make_client(gateway, chain)
 
     with pytest.raises(InsufficientUSDC) as raised:
         client.get_paid("/v1/price")
 
-    assert raised.value.requirement.required == 50_000_000
+    assert raised.value.requirement.required == 500_000
+
+
+def test_a_challenge_whose_decimals_disagree_with_the_chain_is_not_measured():
+    """6 is the chain's number; a challenge claiming 8 must not be compared to it."""
+    gateway = FakeGateway(challenge(amount="0.5", decimals=8))
+    chain = FakeChain(usdc=0, eurc=25_000_000)
+    client = make_client(gateway, chain)
+
+    assert client.get_paid("/v1/price") == {"paid": True}
+    assert isinstance(client.last_funding_error, FundingPreflightUnavailable)
+    assert "decimals" in str(client.last_funding_error)
+    assert chain.calls == []
+
+
+def test_a_challenge_naming_the_other_chain_by_name_only_is_refused():
+    """No chain_id at all: the name alone must still be compared to the configured network."""
+    gateway = FakeGateway(
+        {"version": "x402-v1", "payment": {"chain": "arc-testnet", "token": "USDC", "amount": "0.01"}}
+    )
+    chain = FakeChain(chain_id=5042, usdc=0)
+    client = make_client(gateway, chain)
+
+    assert client.get_paid("/v1/price") == {"paid": True}
+    assert isinstance(client.last_funding_error, FundingPreflightUnavailable)
+    assert "arc-testnet" in str(client.last_funding_error)
+    assert chain.calls == []
 
 
 def test_to_base_units_is_exact_beyond_the_default_decimal_context():

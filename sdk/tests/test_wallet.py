@@ -41,6 +41,7 @@ class FakeRpc:
         self.allowance_value = allowance
         self.calls: list[dict] = []
         self.fail: str | None = None
+        self.result_override: str | None = None
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if self.fail == "transport":
@@ -66,6 +67,10 @@ class FakeRpc:
             params = payload["params"][0]
             target = params["to"].lower()
             data = params["data"]
+            if self.result_override is not None:
+                return httpx.Response(
+                    200, json={"jsonrpc": "2.0", "id": payload.get("id"), "result": self.result_override}
+                )
             if data.startswith(BALANCE_OF_SELECTOR):
                 return httpx.Response(
                     200,
@@ -189,6 +194,17 @@ def test_an_empty_result_is_unknown_not_zero():
     with pytest.raises(WalletReadError) as raised:
         reader(rpc).usdc_balance()
     assert "empty" in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "result",
+    ["0x1_0", "0x+1", "0x 1", "0X10", " 0x10", "0x", "0xzz", ""],
+)
+def test_a_non_hex_quantity_is_refused_even_when_int_would_accept_it(result):
+    rpc = FakeRpc()
+    rpc.result_override = result
+    with pytest.raises(WalletReadError):
+        reader(rpc).usdc_balance()
 
 
 # --- token and address refusals ----------------------------------------------

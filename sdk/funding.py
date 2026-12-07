@@ -178,6 +178,9 @@ class FundingQuote:
     quote_ts_ms: int
     expires_at: datetime
     expires_at_unix: int
+    #: True only when ``available + min_amount_out`` covers the invoice. The guaranteed
+    #: minimum is used, not the expected output: a "yes" here must survive the worst case
+    #: the provider itself committed to.
     covers_shortfall: bool
     input_decimals: int = 6
     output_decimals: int = 6
@@ -222,7 +225,8 @@ class FundingQuote:
             f"{self.to_token} out: {self.expect_amount_out_usdc} expected, {self.min_amount_out_usdc} minimum",
             f"fees: {from_base_units(self.fee_amount, self.output_decimals)} {self.to_token} ({fee_bits})",
             f"expires: {self.expires_at.isoformat()} (unix {self.expires_at_unix})",
-            f"covers shortfall: {'yes' if self.covers_shortfall else 'NO - the fixed input is too small'}",
+            f"covers shortfall at the guaranteed minimum output: "
+            f"{'yes' if self.covers_shortfall else 'NO - the fixed input is too small'}",
         ]
         if self.tx is not None:
             lines.append("plan: prepared and UNSIGNED by the provider; execute it with your own wallet")
@@ -335,7 +339,7 @@ def _quote_from_peach(peach_quote: PeachFundingQuote, requirement: FundingRequir
         quote_ts_ms=peach_quote.quote_ts_ms,
         expires_at=peach_quote.expires_at,
         expires_at_unix=peach_quote.expires_at_unix,
-        covers_shortfall=requirement.available + peach_quote.expect_amount_out >= requirement.required,
+        covers_shortfall=requirement.available + peach_quote.tx.amount_out_min >= requirement.required,
         input_decimals=peach_quote.input_decimals,
         output_decimals=peach_quote.output_decimals,
         tx=peach_quote.tx,

@@ -1,9 +1,10 @@
 """Arc network registry — one place that knows what a chain is and where its tokens live.
 
 The buyer SDK used to carry ``"arc-testnet"`` as a string literal and nothing else: no
-chain registry, no mainnet entry, no token addresses. This module is the single source
-of truth so a balance read and a payment proof cannot disagree about which chain they
-are talking about.
+chain registry, no mainnet entry, no token addresses. This module is the single source of
+truth for the networks it defines, and a caller-supplied ``ArcNetwork`` is reconciled
+against it, so a balance read and a payment proof cannot be built from two different
+definitions of the same chain.
 
 Reference values are Circle's published ones (docs.arc.io: *Connect to Arc* and
 *Contract addresses*, fetched 2026-12-07) and were checked against the live RPCs
@@ -20,8 +21,10 @@ this SDK is in ERC-20 base units (6 dp).
 from __future__ import annotations
 
 import re
+import urllib.parse
 from dataclasses import dataclass
-from typing import Any
+from types import MappingProxyType
+from typing import Any, Mapping
 
 __all__ = [
     "USDC_DECIMALS",
@@ -39,6 +42,16 @@ USDC_DECIMALS = 6
 EURC_DECIMALS = 6
 
 _ADDRESS_RE = re.compile(r"^0x[0-9a-fA-F]{40}$")
+
+
+def _host_of(url: str) -> str:
+    """scheme://host[:port] only — never the path or query, which can carry a key."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        host = parts.hostname or ""
+        return f"{parts.scheme}://{host}" + (f":{parts.port}" if parts.port else "")
+    except ValueError:
+        return "<unparseable>"
 
 
 class UnknownNetworkError(ValueError):
@@ -82,8 +95,8 @@ class ArcNetwork:
         if self.explorer is not None and not str(self.explorer).startswith(("https://", "http://")):
             raise ValueError(f"explorer must be an http(s) URL or None, got {self.explorer!r}")
 
-    def __repr__(self) -> str:  # compact, and never includes anything secret
-        return f"ArcNetwork(name={self.name!r}, chain_id={self.chain_id!r}, rpc_url={self.rpc_url!r})"
+    def __repr__(self) -> str:  # host only: an RPC URL can carry a key in its path or query
+        return f"ArcNetwork(name={self.name!r}, chain_id={self.chain_id!r}, rpc_host={_host_of(self.rpc_url)!r})"
 
 
 ARC_TESTNET = ArcNetwork(
@@ -111,18 +124,34 @@ ARC_MAINNET = ArcNetwork(
     label="Arc Mainnet",
 )
 
-NETWORKS: dict[str, ArcNetwork] = {network.name: network for network in (ARC_TESTNET, ARC_MAINNET)}
-NETWORKS_BY_CHAIN_ID: dict[int, ArcNetwork] = {network.chain_id: network for network in NETWORKS.values()}
+#: Read-only: a caller must not be able to substitute an entry and then have
+#: reconciliation "validate" the substitute against itself.
+NETWORKS: Mapping[str, ArcNetwork] = MappingProxyType(
+    {network.name: network for network in (ARC_TESTNET, ARC_MAINNET)}
+)
+NETWORKS_BY_CHAIN_ID: Mapping[int, ArcNetwork] = MappingProxyType(
+    {network.chain_id: network for network in NETWORKS.values()}
+)
 
 
 def get_network(network: Any) -> ArcNetwork:
     """Resolve a network by registry name, chain id, or pass an ``ArcNetwork`` through.
 
+    An ``ArcNetwork`` supplied by a caller is reconciled against the registry first: if
+    its name or chain id names a registry entry, every field that decides WHICH CHAIN is
+    read and IN WHAT UNITS (chain id, RPC URL, token addresses, decimals) must agree with
+    that entry, and the REGISTRY instance is returned — a caller cannot quietly redefine
+    arc-mainnet's token addresses or decimals and then have a proof and a balance read
+    disagree. Purely descriptive fields (explorer, label, mainnet flag) may differ and are
+    not used for any decision. A network the registry does not know is REFUSED: the SDK
+    supports exactly the networks whose values were verified, and "some chain a caller
+    described" is not one of them.
+
     Raises :class:`UnknownNetworkError` for anything else — never guesses. A string of
     digits is treated as a chain id.
     """
     if isinstance(network, ArcNetwork):
-        return network
+        return _reconcile(network)
     if network is None:
         raise UnknownNetworkError("no network given; expected a registry name or chain id")
     if isinstance(network, bool):
@@ -146,3 +175,22 @@ def get_network(network: Any) -> ArcNetwork:
             f"unknown Arc network {network!r}; known: " + ", ".join(sorted(NETWORKS))
         )
     raise UnknownNetworkError(f"unknown Arc network {network!r}")
+
+
+_RECONCILED_FIELDS = ("chain_id", "usdc", "eurc", "usdc_decimals", "eurc_decimals", "rpc_url")
+
+
+def _reconcile(candidate: ArcNetwork) -> ArcNetwork:
+    known = NETWORKS.get(candidate.name.lower()) or NETWORKS_BY_CHAIN_ID.get(candidate.chain_id)
+    if known is None:
+        raise UnknownNetworkError(
+            f"network {candidate.name!r} (chain {candidate.chain_id}) is not in the registry; "
+            f"supported: " + ", ".join(sorted(NETWORKS))
+        )
+    conflicts = [field for field in _RECONCILED_FIELDS if getattr(candidate, field) != getattr(known, field)]
+    if conflicts:
+        raise UnknownNetworkError(
+            f"network {candidate.name!r} contradicts the registry entry {known.name!r} in: "
+            + ", ".join(conflicts)
+        )
+    return known

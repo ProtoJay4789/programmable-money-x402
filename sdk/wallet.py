@@ -39,7 +39,6 @@ BALANCE_OF_SELECTOR = "0x70a08231"  # balanceOf(address)
 ALLOWANCE_SELECTOR = "0xdd62ed3e"   # allowance(address,address)
 
 _ADDRESS_RE = re.compile(r"^0x[0-9a-fA-F]{40}$")
-_UINT256_MAX = (1 << 256) - 1
 _TOKEN_NAMES = ("USDC", "EURC")
 
 
@@ -57,6 +56,17 @@ class UnknownTokenError(WalletReadError):
 
 def _is_address(value: Any) -> bool:
     return isinstance(value, str) and bool(_ADDRESS_RE.match(value))
+
+
+#: A JSON-RPC quantity/word: 0x followed by hex digits only. ``int(x, 16)`` alone would
+#: also accept ``0x1_0`` and ``0x+1``, which are not hex quantities.
+_HEX_QUANTITY_RE = re.compile(r"^0x[0-9a-fA-F]+$")
+
+
+def _parse_hex_uint(value: Any, what: str) -> int:
+    if not isinstance(value, str) or not _HEX_QUANTITY_RE.match(value):
+        raise WalletReadError(f"{what} returned {value!r}, which is not a hex quantity")
+    return int(value[2:], 16)
 
 
 def _padded(value: str, field_name: str) -> str:
@@ -168,12 +178,7 @@ class ERC20Reader:
         if self._chain_checked:
             return
         raw = self._rpc("eth_chainId", [])
-        if not isinstance(raw, str) or not raw.startswith("0x") or len(raw) <= 2:
-            raise WalletReadError(f"eth_chainId returned {raw!r}, expected a hex quantity")
-        try:
-            actual = int(raw, 16)
-        except ValueError:
-            raise WalletReadError(f"eth_chainId returned {raw!r}, which is not hex") from None
+        actual = _parse_hex_uint(raw, "eth_chainId")
         if actual != self.network.chain_id:
             raise WalletNetworkError(
                 f"RPC answered chain id {actual}, but the reader is configured for "
@@ -193,13 +198,7 @@ class ERC20Reader:
             raise WalletReadError("eth_call returned an empty result; cannot read the balance")
         if len(digits) > 64:
             raise WalletReadError(f"eth_call returned {len(digits)} hex digits, more than uint256")
-        try:
-            value = int(digits, 16)
-        except ValueError:
-            raise WalletReadError(f"eth_call returned {raw!r}, which is not hex") from None
-        if not 0 <= value <= _UINT256_MAX:  # defensive; unreachable after the length check
-            raise WalletReadError(f"eth_call returned an out-of-range uint256: {raw!r}")
-        return value
+        return _parse_hex_uint(raw, "eth_call")
 
     def _rpc(self, method: str, params: list[Any]) -> Any:
         payload = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}

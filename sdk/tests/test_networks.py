@@ -55,6 +55,45 @@ def test_get_network_passes_an_arcnetwork_through():
     assert get_network(ARC_TESTNET) is ARC_TESTNET
 
 
+def test_a_caller_supplied_network_cannot_redefine_a_registry_entry():
+    tampered = ArcNetwork(
+        name="arc-mainnet",
+        chain_id=5042,
+        rpc_url=ARC_MAINNET.rpc_url,
+        usdc=ARC_MAINNET.usdc,
+        eurc="0x" + "22" * 20,          # wrong EURC
+        explorer=ARC_MAINNET.explorer,
+    )
+    with pytest.raises(UnknownNetworkError) as raised:
+        get_network(tampered)
+    assert "eurc" in str(raised.value)
+
+
+def test_a_caller_supplied_network_that_matches_the_registry_resolves_to_the_registry_instance():
+    copy_of_mainnet = ArcNetwork(
+        name="arc-mainnet",
+        chain_id=5042,
+        rpc_url=ARC_MAINNET.rpc_url,
+        usdc=ARC_MAINNET.usdc,
+        eurc=ARC_MAINNET.eurc,
+        explorer=ARC_MAINNET.explorer,
+    )
+    assert get_network(copy_of_mainnet) is ARC_MAINNET
+
+
+def test_a_network_the_registry_does_not_know_is_refused():
+    custom = ArcNetwork(
+        name="arc-devnet",
+        chain_id=777,
+        rpc_url="https://rpc.devnet.example",
+        usdc="0x" + "33" * 20,
+        eurc="0x" + "44" * 20,
+    )
+    with pytest.raises(UnknownNetworkError) as raised:
+        get_network(custom)
+    assert "supported" in str(raised.value)
+
+
 @pytest.mark.parametrize("key", ["arc-devnet", 1, "1", "", None, True, object()])
 def test_unknown_networks_raise_and_never_fall_back(key):
     with pytest.raises(UnknownNetworkError):
@@ -95,3 +134,26 @@ def test_registry_agrees_with_the_peach_adapter_constants():
 
 def test_chain_id_registry_covers_every_named_network():
     assert set(networks.NETWORKS_BY_CHAIN_ID) == {network.chain_id for network in networks.NETWORKS.values()}
+
+
+def test_the_registries_are_read_only():
+    with pytest.raises(TypeError):
+        networks.NETWORKS["arc-mainnet"] = ARC_TESTNET  # type: ignore[index]
+    with pytest.raises(TypeError):
+        networks.NETWORKS_BY_CHAIN_ID[5042] = ARC_TESTNET  # type: ignore[index]
+    assert get_network("arc-mainnet") is ARC_MAINNET
+
+
+def test_repr_never_prints_an_rpc_key_or_path():
+    keyed = ArcNetwork(
+        name="arc-private",
+        chain_id=5042,
+        rpc_url="https://user:s3cret@rpc.example/KEY123?apikey=abc",
+        usdc="0x" + "11" * 20,
+        eurc="0x" + "22" * 20,
+    )
+    text = repr(keyed)
+    assert "s3cret" not in text
+    assert "KEY123" not in text
+    assert "abc" not in text
+    assert "rpc.example" in text

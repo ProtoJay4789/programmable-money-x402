@@ -16,9 +16,13 @@ so the full flow works without real USDC.
 
 Funding preflight (opt-in): pass a read-only wallet (``sdk.wallet.ERC20Reader``)
 and, optionally, a funding-quote provider (``sdk.funding.PeachFundingQuoteProvider``).
-When the 402 asks for more USDC than the wallet holds, the client fetches ONE quote
-for a fixed EURC input and raises :class:`InsufficientUSDC` carrying it — it never
-sends a proof the wallet cannot fund, and it never swaps, signs or retries on its own.
+When the 402 asks for more USDC than the wallet actually holds, the client fetches ONE
+quote for a fixed EURC input and raises :class:`InsufficientUSDC` carrying it. It never
+swaps, signs or retries on its own. When it cannot read a balance at all it records a
+:class:`FundingPreflightUnavailable` (visible on ``last_funding_error`` and through the
+optional callback) and then behaves exactly as it did before this feature existed — the
+proof is sent. "I could not look" is reported as its own state, never as a shortfall and
+never as a sufficient balance.
 """
 
 from __future__ import annotations
@@ -29,12 +33,13 @@ import json
 import logging
 import time
 import uuid
+from decimal import Decimal, InvalidOperation
 from typing import Any, Callable, Mapping
 
 import httpx
 
 from sdk.funding import FundingQuote, FundingRequirement, to_base_units
-from sdk.networks import ArcNetwork, UnknownNetworkError, get_network
+from sdk.networks import NETWORKS, NETWORKS_BY_CHAIN_ID, ArcNetwork, get_network
 
 log = logging.getLogger(__name__)
 
@@ -130,6 +135,30 @@ def _as_int(value: Any) -> int | None:
     return None
 
 
+def _positive_amount(value: Any) -> str | None:
+    """The challenge amount as a decimal string, or None when it is not a usable amount.
+
+    ``float`` is refused: it cannot represent a decimal amount exactly, and this string is
+    what gets signed into the proof.
+    """
+    if isinstance(value, bool) or isinstance(value, float) or value is None:
+        return None
+    if isinstance(value, Decimal):
+        amount = value
+    elif isinstance(value, int):
+        amount = Decimal(value)
+    elif isinstance(value, str):
+        try:
+            amount = Decimal(value.strip())
+        except InvalidOperation:
+            return None
+    else:
+        return None
+    if not amount.is_finite() or amount <= 0:
+        return None
+    return str(amount)
+
+
 class X402Client:
     """Minimal x402 client — handles 402 challenge → proof → retry.
 
@@ -192,9 +221,16 @@ class X402Client:
         ).hexdigest()
 
     def _solve_challenge(self, challenge: dict[str, Any]) -> str:
-        """Build an Authorization header that satisfies the 402 challenge."""
+        """Build an Authorization header that satisfies the 402 challenge.
+
+        A challenge whose ``payment.amount`` is missing, non-numeric, non-finite or not
+        positive is refused rather than signed: a proof carrying an amount the seller
+        never asked for is a wrong payment, even when it is only a simulation proof.
+        """
         payment = challenge.get("payment", {})
-        amount = str(payment.get("amount", "0.001"))
+        amount = _positive_amount(payment.get("amount"))
+        if amount is None:
+            raise PaymentRequired(challenge)
         now = int(time.time())
         valid_after = now
         valid_before = now + 1800
@@ -353,35 +389,81 @@ class X402Client:
                 f"the challenge asks for {token!r}; this preflight only measures USDC"
             )
 
+        declared = self._declared_network(payment)
         network = self.network
-        challenge_chain_id = _as_int(payment.get("chain_id"))
         if network is None:
-            requested = payment.get("chain")
-            try:
-                network = get_network(requested if isinstance(requested, str) and requested else challenge_chain_id)
-            except UnknownNetworkError as exc:
-                raise FundingPreflightUnavailable(f"cannot resolve the paying network: {exc}") from None
-        elif challenge_chain_id is not None and challenge_chain_id != network.chain_id:
+            if declared is None:
+                raise FundingPreflightUnavailable(
+                    "cannot resolve the paying network: the challenge names no network this "
+                    "SDK knows and the client has none configured"
+                )
+            network = declared
+        elif declared is not None and declared.name != network.name:
             raise FundingPreflightUnavailable(
-                f"the challenge is for chain {challenge_chain_id} but the client is configured "
-                f"for {network.name} (chain {network.chain_id})"
+                f"the challenge is for {declared.name} but the client is configured for "
+                f"{network.name}; refusing to measure a balance on another chain"
+            )
+        # The wallet reads one chain; the challenge is about another. Comparing those two
+        # numbers would produce a confident answer about the wrong balance, so refuse.
+        wallet_network = getattr(self.wallet, "network", None)
+        wallet_network_name = getattr(wallet_network, "name", None)
+        if wallet_network_name is not None and wallet_network_name != network.name:
+            raise FundingPreflightUnavailable(
+                f"the challenge is for {network.name} but the wallet reads {wallet_network_name}; "
+                f"refusing to compare balances across chains"
             )
 
         raw_amount = payment.get("amount")
         if raw_amount is None:
             raise FundingPreflightUnavailable("the 402 challenge carries no amount")
-        decimals = payment.get("decimals", network.usdc_decimals)
-        if isinstance(decimals, bool) or not isinstance(decimals, int) or not (0 <= decimals <= 36):
-            raise FundingPreflightUnavailable(
-                f"the challenge's decimals field is not an int in 0..36: {decimals!r}"
-            )
+        # The chain's own USDC decimals are the unit of the balance we read. A challenge
+        # that declares different ones cannot be compared to it: refuse rather than pick
+        # one of two numbers that might silently mean different things.
+        declared_decimals = payment.get("decimals")
+        if declared_decimals is not None:
+            if isinstance(declared_decimals, bool) or not isinstance(declared_decimals, int):
+                raise FundingPreflightUnavailable(
+                    f"the challenge's decimals field is not an int: {declared_decimals!r}"
+                )
+            if declared_decimals != network.usdc_decimals:
+                raise FundingPreflightUnavailable(
+                    f"the challenge declares {declared_decimals} decimals but USDC on "
+                    f"{network.name} has {network.usdc_decimals}; refusing to compare units"
+                )
         try:
-            required = to_base_units(raw_amount, decimals)
+            required = to_base_units(raw_amount, network.usdc_decimals)
         except ValueError as exc:
             raise FundingPreflightUnavailable(f"cannot read the challenge amount: {exc}") from None
         if required <= 0:
             raise FundingPreflightUnavailable(f"the challenge amount is not positive: {raw_amount!r}")
         return network, required, payment
+
+    def _declared_network(self, payment: Mapping[str, Any]) -> ArcNetwork | None:
+        """The network the challenge itself names, if it names one unambiguously."""
+        by_chain_id: ArcNetwork | None = None
+        chain_id = _as_int(payment.get("chain_id"))
+        if chain_id is not None:
+            by_chain_id = NETWORKS_BY_CHAIN_ID.get(chain_id)
+            if by_chain_id is None:
+                raise FundingPreflightUnavailable(
+                    f"the challenge names chain id {chain_id}, which this SDK does not know"
+                )
+
+        by_name: ArcNetwork | None = None
+        declared_name = payment.get("chain")
+        if isinstance(declared_name, str) and declared_name.strip():
+            by_name = NETWORKS.get(declared_name.strip().lower())
+            if by_name is None:
+                raise FundingPreflightUnavailable(
+                    f"the challenge names network {declared_name!r}, which this SDK does not know"
+                )
+
+        if by_chain_id is not None and by_name is not None and by_chain_id.name != by_name.name:
+            raise FundingPreflightUnavailable(
+                f"the challenge names two different chains: {by_name.name} and "
+                f"{by_chain_id.name} (chain {chain_id})"
+            )
+        return by_chain_id or by_name
 
     def _note_preflight_error(self, exc: Exception) -> None:
         self.last_funding_error = exc
