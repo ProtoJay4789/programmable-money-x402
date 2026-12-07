@@ -1,3 +1,5 @@
+> **Repo migrated 2026-12-07** from `Gentech-Labs/programmable-money-x402` — the Gentech-Labs account is being retired. This is now the canonical home; issues and PRs live here.
+
 # programmable-money-x402
 
 > **Encode Club Programmable Money Hackathon** — Circle × Arc  
