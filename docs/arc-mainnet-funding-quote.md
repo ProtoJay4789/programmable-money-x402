@@ -1,8 +1,8 @@
 # Arc mainnet readiness and the insufficient-USDC funding-quote hook
 
-**Status:** design note — audit only. **This commit adds one markdown file and nothing else** (footprint in
-Appendix D: `git status --short` → `?? docs/`, and the publishing commit's `--stat` lists one path, no `*.py`).
-Written 2026-12-07 against `main` @ `2152d2b`.
+**Status:** design note — audit only. **No code is touched by this note.** Its only artifact is this markdown
+file: `git log --oneline -- docs/` lists its revisions and `git show --stat` on each names this one path
+(footprint recorded in Appendix D). Written 2026-12-07 against `main` @ `2152d2b`.
 **Scope:** the buyer path in `sdk/client.py`, the 402 challenge shape it consumes from `gateway/src/`,
 and the seam where a Peach EURC→USDC quote would attach. Responds to
 [issue #1](https://github.com/ProtoJay4789/programmable-money-x402/issues/1).
@@ -18,11 +18,14 @@ and the seam where a Peach EURC→USDC quote would attach. Responds to
    authorization three times. No funds move in that exchange (§3). `pytest tests/ -q` → **57 passed** in 0.45 s.
    The **SDK still has no tests of its own**, and the probe in Appendix A found three defects in this path (§1).
 2. **Only Arc testnet exists in this repo, expressed as an environment default plus a string literal — with no
-   registry behind either.** `"arc-testnet"` is hardcoded at **9 sites** (§2); chain ID and RPC come from two
-   env defaults; nothing maps a chain ID to a name, RPC or token set. A grep of tracked
-   `*.py/*.md/*.json/*.example` files for `5042` (excluding `5042002`) and for the mainnet token addresses
-   `0x3600…`/`0xbEf5…` returns **nothing outside this document**. Mainnet is a **configuration absence**, not a
-   flag that is off. The default testnet RPC in the repo (`rpc.testnet.arc.network`) **did not resolve from this
+   registry behind either.** `"arc-testnet"` is hardcoded at **9 sites** (`grep -rn '"arc-testnet"' --include=*.py`): **1** in `sdk/client.py` (`:77`), **1** in
+   `gateway/src/helpers.py` (`:47`), **4** in `gateway/src/gateway.py` (`:64,249,258,298`) and **3** in
+   `gateway/tests/test_gateway.py` (`:37,90,277`) — 1+1+4+3 = 9. Chain ID and RPC come from two
+   env defaults; nothing maps a chain ID to a name, RPC or token set. A `git ls-files`-wide grep for `5042`
+   (excluding `5042002`) and for `0x3600…`/`0xbEf5…` returns **no text file outside this document**. A byte-level
+   grep also matches `arc-presentation.pdf`; that PDF was **not text-extracted**, so what that byte sequence is
+   inside it is unverified — it is not a text hit and I do not claim to know what it is. Mainnet is a
+   **configuration absence**, not a flag that is off. The default testnet RPC in the repo (`rpc.testnet.arc.network`) **did not resolve from this
    host** on 2026-12-07, while the documented host `rpc.testnet.arc.io` answered (§2).
 3. **The SDK does not check USDC balance or allowance — it cannot.** It holds no wallet, key or RPC client;
    the "payment" is an HMAC over a shared secret (`sdk/client.py:54–64`) and the gateway verifies the same HMAC
@@ -80,8 +83,8 @@ validAfter, validBefore, reference, tier, description}, instructions}` (`gateway
 - `ARC_RPC_URL` default `https://rpc.testnet.arc.network`; `ARC_CHAIN_ID` default `5042002`
   (`gateway/src/helpers.py:18–19`, `gateway/.env.example:5,8`, `gateway/README.md:51–52`).
 - `"arc-testnet"` hardcoded at **9 sites** (`grep -rn '"arc-testnet"' --include=*.py`):
-  `sdk/client.py:77` · `gateway/src/helpers.py:47` · `gateway/src/gateway.py:64,249,258,298` ·
-  `gateway/tests/test_gateway.py:37,90,277`.
+  `sdk/client.py:77` (**1**) · `gateway/src/helpers.py:47` (**1**) · `gateway/src/gateway.py:64,249,258,298`
+  (**4**) · `gateway/tests/test_gateway.py:37,90,277` (**3**) — 1+1+4+3 = 9.
 - Health and verify responses hardcode the same pair, so a config change does not change what the API reports
   (`gateway/src/gateway.py:76–77,298–299`); the startup banner prints "Arc Testnet" unconditionally
   (`gateway/src/gateway.py:326`).
@@ -98,7 +101,7 @@ about Arc's DNS globally, and not a claim that the host never worked.
 
 | Host | `eth_chainId` | Decoded |
 |---|---|---|
-| `https://rpc.testnet.arc.network` (repo default) | *(no DNS record)* | — |
+| `https://rpc.testnet.arc.network` (repo default) | *(no result; `getent hosts` returned nothing at 2026-12-07)* | — |
 | `https://rpc.testnet.arc.io` (docs) | `0x4cef52` | 5042002 |
 | `https://rpc.mainnet.arc.io` (docs) | `0x13b2` | 5042 |
 
@@ -136,8 +139,10 @@ same native balance.
 
 In the buyer SDK, and in every source tree that could plausibly hold a client (`sdk/`, `examples/`, `agent/`,
 `gateway/src/`), there is **no wallet, no signer, no RPC read and no ERC-20 call**. The repo has **24 tracked
-files, 10 of them Python** (`git ls-files`); the grep below ran over every tracked file, so this is exhaustive
-for the tree, not a sample:
+files, 10 of them Python** (`git ls-files`), and the grep below covered every one of them — so the *file*
+coverage is exhaustive. It is a keyword search, so it cannot prove the absence of a mechanism named with
+different words; the structural evidence is the client itself, 118 lines with no HTTP client beyond `httpx`, no
+key handling and no contract call:
 
 - Every one of the 24 tracked files, matched case-insensitively for `balance|allowance|eth_call|private_key|
   signer|wallet`: the only hits are prose ("recipient wallet" in `README.md`, `dashboard/README.md:24`,
@@ -211,7 +216,8 @@ real settlement.
    `_preflight_funds()` (new, ~25 lines) converts `payment.amount` to base units with
    `challenge.payment.get("decimals", network.usdc_decimals)`, compares to the balance, and on shortfall calls
    the injected provider once. It **never** signs, swaps or retries. With **no wallet configured** it returns
-   immediately — no RPC call, no provider call, byte-for-byte today's behaviour. With a wallet but **no provider**
+   immediately — no RPC call, no provider call — leaving the client's behaviour on that path unchanged. With a
+   wallet but **no provider**
    a shortfall raises `InsufficientUSDC(quote=None)` instead of sending a proof the wallet cannot fund.
 5. **`sdk/client.py:30–35`** — keep `PaymentRequired`; add `InsufficientUSDC(PaymentRequired)` carrying
    `requirement: FundingRequirement` and `quote: FundingQuote | None`. Subclassing keeps every existing
@@ -226,7 +232,8 @@ real settlement.
    source of truth for units (closes G7). Additive fields; no behaviour change.
 8. **Tests** — new `sdk/tests/test_buyer_flow.py` (fake RPC + fake provider: sufficient balance → unchanged
    behaviour; shortfall + provider → `InsufficientUSDC` with a quote and **zero** retries; shortfall + no
-   provider → `InsufficientUSDC` with `quote=None`; testnet + provider → `quote=None`).
+   provider → `InsufficientUSDC` with `quote=None`; testnet + provider → `quote=None`; RPC failure →
+   `FundingPreflightUnavailable`, request proceeds).
    Parametrise the three testnet assertions at `gateway/tests/test_gateway.py:75–76,90`.
 
 ### Object shapes (the contract the next card implements)
@@ -268,9 +275,9 @@ class FundingQuote:
 in the challenge, `sdk/tests/test_buyer_flow.py`, parametrised gateway tests, and the RPC-host correction (G12).
 The new hooks are **opt-in** (three `None` defaults), so the demo path is unchanged; but the card also fixes
 **G11** (rejecting the duplicate-`headers` retry) and **G12** (changing the default RPC host), which *are*
-deliberate behaviour changes and must be listed as such in the card. "No behaviour change" is a claim about the
-default configuration only, and it is proved by `examples/agent_demo.py` passing against a live gateway in P1's
-own verification step — not assumed here.
+deliberate behaviour changes and must be listed as such in the card. "The demo still works" is what P1's
+verification step shows by re-running `examples/agent_demo.py` against a local gateway — it is not a claim about
+untouched code paths beyond that run.
 
 **P2 — mainnet configuration:** `ARC_NETWORK=arc-mainnet` selects 5042 / `rpc.mainnet.arc.io`; health and
 verify report the configured network instead of the literal; tests read the registry. Still HMAC — mainnet here
@@ -302,20 +309,25 @@ re-quote behind the user.
   `0x3600…0000` and `0xbEf5…21c1` returned the raw word
   `0x0000000000000000000000000000000000000000000000000000000000000006`, and `10**(18-6) == 1_000_000_000_000`.
   Convert in exactly one function, in integers, and test 0.001 / 0.05 / 1.0 explicitly.
-- **R4 — Chain confusion.** Today the client signs `arc-testnet` regardless of the challenge (§1). Once mainnet
-  is selectable, a mismatched `chain_id` must be a **hard refusal**, not a warning — the classic way to lose
-  funds is a buyer paying a mainnet seller from a testnet-authorised client.
+- **R4 — Chain confusion.** Today the client signs `arc-testnet` regardless of the challenge (§1), and because
+  nothing settles, that cannot lose money *yet*. Once a real signer exists it is the failure mode that matters:
+  a buyer authorised for one chain paying a seller on another. The check costs one comparison, so build the hard
+  refusal now — a mismatched `chain_id` must raise, not warn.
 - **R5 — The pre-flight can lie.** A read-only balance read is a snapshot: the wallet can change between the
   check and the retry, so "sufficient" is stale by construction. Treat it as UX, not authorisation; the
   seller's verification remains the only gate.
-- **R6 — Degradation must be visible.** No RPC, no provider, testnet, rate-limited (Peach 300/min), or a
-  business error arriving inside HTTP 200 (`code != 200`) must each produce `InsufficientUSDC` with
-  `quote=None` **and a reason string** — never a silent fallback that looks like "not needed".
+- **R6 — Degradation must be visible, and must not invent a shortfall.** A balance that cannot be read is not a
+  shortfall. So the contract keeps three outcomes apart: *sufficient* → proceed as today; *measured shortfall* →
+  `InsufficientUSDC` with `quote` or `quote=None` and a reason; *balance unknown* (no RPC, timeout, non-200) →
+  a distinct `FundingPreflightUnavailable(reason)` (or the pre-flight is skipped with the reason logged), and the
+  request proceeds exactly as it does today. Peach being unavailable or rate-limited degrades a *quote* to
+  `quote=None` with a reason — never to a silent success, and never to a fabricated shortfall.
 - **R7 — Latent retry bug.** The duplicate-`headers` `TypeError` (`sdk/client.py:96–98`) will bite the first
   time the funding path adds a header. Fix it in the same card
   (`{**(kwargs.pop("headers", {})), "Authorization": …}`).
-- **R8 — Compliance text.** We would display a third party's FX quote and minimum. Copy must keep Peach's
-  terms (fixed input, signed minimum, no guarantee of execution) and must not imply we hold or move funds.
+- **R8 — Compliance text.** We would display a third party's FX quote and minimum. Copy must keep the documented
+  terms (fixed input, `tx.amount_out_min` as the signed minimum, Peach does not sign or broadcast) and must not
+  imply we hold or move funds or guarantee a fill.
 - **R9 — Repo claims drift.** `sdk/README.md:22` and `gateway/README.md:5,15` describe EIP-3009 verification;
   the code is HMAC. Adding mainnet wording without fixing this makes the README the false claim.
 - **R10 — Test debt.** 57 gateway tests, 0 SDK tests, three assertions pinned to testnet. Without new tests the
@@ -325,10 +337,11 @@ re-quote behind the user.
 
 ## 8. Open questions a Peach integration must answer
 
-**Questions 1–2 are the ones our reply on issue #1 put to Peach.** That thread holds exactly one comment, and it
-is ours: `GET /repos/…/issues/1/comments` returns one item whose author login is `ProtoJay4789`, beginning
-"*migrated from the original thread*" (`comments: 1`, fetched 2026-12-07). No Peach answer is on record.
-**Questions 3–4 are ours and have not been asked.**
+**Questions 1–2 are the ones our reply on issue #1 put to Peach.** At audit time (2026-12-07, before this note was
+published) the thread held exactly one comment and it was ours: `GET /repos/…/issues/1/comments` returned one
+item whose author login is `ProtoJay4789`, beginning "*migrated from the original thread*". Publishing this note
+added a second comment — the same account, linking this document — so the count is now two and **still contains
+no Peach answer.** **Questions 3–4 are ours and have not been asked.**
 
 1. **How long a prepared plan stays valid** — how `deadline_secs` interacts with our 30-min 402 window, and
    whether an expired `quote_id` can be rebuilt without a new payer signature.
@@ -445,20 +458,22 @@ on 2026-12-07. Quoted (each is a direct sentence from those pages) so a reader d
 
 ## Appendix D — what changed, and the issue text this note relies on
 
-**Change footprint.** `git status --short` at `2152d2b` reported a single entry, the untracked directory this
-file lives in (`?? docs/` — git collapses an untracked directory, so that line alone does not enumerate its
-contents). The commit that publishes the note is the evidence that matters:
+**Change footprint.** This note has its own history and nothing else does:
 
 ```
-$ git status --short
-?? docs/
-
-$ git show --stat --oneline HEAD        # the commit that publishes this note
-<sha> docs: audit the x402 buyer flow and Arc mainnet readiness
- docs/arc-mainnet-funding-quote.md | 1 file changed
+$ git log --oneline -- docs/
+9ccee60 docs: audit the x402 buyer flow and Arc mainnet readiness (#1)
+…        (later revisions of this same file)
+$ git show --stat 9ccee60
+ docs/arc-mainnet-funding-quote.md | 497 +++++++++++++++++++++++++++++++++
+ 1 file changed, 497 insertions(+)
+$ git log --name-only -- docs/ | grep -c '\.py$'
+0
 ```
 
-The commit carries **only this markdown file**; `git diff --stat 2152d2b..HEAD` names one path and no `*.py`.
+The last command is the check a reader can re-run: every commit touching `docs/` names **zero** Python files.
+Before the file existed, `git status --short` at `2152d2b` showed one entry — the untracked directory it lives in
+(`?? docs/`), which git collapses, so that line says the directory was untracked, not what it contained.
 
 **Issue #1** (`GET /repos/ProtoJay4789/programmable-money-x402/issues/1`, 2026-12-07): title *"Show a funding
 quote when an x402 buyer is short on USDC"*, `state: open`, `comments: 1`. The body's first line reads:
@@ -469,11 +484,22 @@ quote when an x402 buyer is short on USDC"*, `state: open`, `comments: 1`. The b
 and the paragraph quoted in §5 is the asker's: *"Hi Jordan, Randy from Peach here. … The SDK could show that
 quote for review, then use the same payment flow once the wallet has enough USDC."*
 
-The single comment is authored by `ProtoJay4789` and opens *"**(2026-12-07), migrated from the original
-thread:**"*; its substantive paragraphs include *"Two things I would want to understand before we build against
-it: **how long a prepared plan stays valid** across the gap between issuing a 402 and the buyer's wallet coming
-back funded; and whether **quote + payment can be presented as one approval** without widening slippage behind
-the user's back."* — the source of questions 1–2 in §8. No reply from Peach exists on the thread.
+At audit time the thread held `comments: 1` — that single comment is authored by `ProtoJay4789` and opens
+*"**(2026-12-07), migrated from the original thread:**"*; its substantive paragraphs include *"Two things I
+would want to understand before we build against it: **how long a prepared plan stays valid** across the gap
+between issuing a 402 and the buyer's wallet coming back funded; and whether **quote + payment can be presented
+as one approval** without widening slippage behind the user's back."* — the source of questions 1–2 in §8.
+
+Publishing this note added a second comment. Re-read of the thread after the post (same endpoint, same day):
+
+```
+comments: 2
+last speaker: ProtoJay4789 | created: 2026-12-07T18:33:21Z
+links to note: True
+```
+
+That comment is id `7492143571`; both comments are ours, so the count moved after the audit and **no Peach reply
+exists either way**.
 
 ---
 
@@ -482,16 +508,16 @@ the user's back."* — the source of questions 1–2 in §8. No reply from Peach
 | Claim | Instrument |
 |---|---|
 | Buyer loop shape and every line reference | read of `sdk/client.py` @ `2152d2b` |
-| The loop actually runs (3 paid calls, `payment_mode: x402`) | live uvicorn on `127.0.0.1:8095` + `python examples/agent_demo.py`, transcript in Appendix B (2026-12-07T18:22Z) |
+| The loop actually returns gated data (3 responses, `payment_mode: x402`) | live uvicorn on `127.0.0.1:8095` + `python examples/agent_demo.py`, transcript in Appendix B (2026-12-07T18:22Z); 402s and proofs not captured |
 | Challenge shape, tiers, 30-min window | read of `gateway/src/helpers.py` @ `2152d2b` |
 | `"arc-testnet"` in 9 places | `grep -rn '"arc-testnet"' --include=*.py` (output in §2) |
-| No mainnet chain ID or token address in the tree | `grep -rn "5042"` over `*.py/*.md/*.json/*.example` excluding `5042002`, and `grep -rn "0x3600\|0xbEf5"` → only this document |
+| No mainnet chain ID or token address in the tree | `git ls-files -z \| xargs -0 grep -n "5042"` (excluding `5042002`) → no text file, plus **one byte-match in `arc-presentation.pdf`** (binary, not text-extracted); `grep -il "0x3600\|0xbEf5"` → only this document |
 | No balance/allowance/wallet/RPC read; `web3` declared and unused | `git ls-files -z \| xargs -0 grep -niE "balance\|allowance\|eth_call\|private_key\|signer\|wallet"` over **all 24 tracked files** (19 hits: prose, a service name, two comments) and `grep -n "web3"` → only `gateway/pyproject.toml:11`; `gateway/src/` also searched for `balanceOf\|jsonrpc` → none |
 | Challenge ignored on signing; window ignored; duplicate-`headers` `TypeError` | probe in Appendix A (script and verbatim output recorded) |
 | 57 gateway tests pass | `python -m pytest tests/ -q` in `gateway/` (57 passed, 0.45 s, 2026-12-07) |
 | 0 SDK tests | `ls sdk/` → `README.md`, `client.py` only |
-| Issue #1 has one comment (ours) and no Peach reply | `GET /repos/ProtoJay4789/programmable-money-x402/issues/1` → `comments: 1` |
+| Issue #1's comment history | `GET /repos/ProtoJay4789/programmable-money-x402/issues/1` → `comments: 1` at audit time; after publishing this note, `/comments` → 2 items, last speaker `ProtoJay4789`, id `7492143571` |
 | Arc mainnet chain 5042, RPC, explorer; USDC 6 dp; EURC 6 dp | `docs.arc.io/arc/references/connect-to-arc` + `/contract-addresses` (fetched 2026-12-07); `eth_chainId` → `0x13b2` / `0x4cef52`; `eth_call decimals()` → `0x…06` on `0x3600…` and `0xbEf5…` |
-| Repo default testnet RPC does not resolve | `getent hosts rpc.testnet.arc.network` → no record; JSON-RPC POST → empty body; `rpc.testnet.arc.io` answers `0x4cef52` in the same batch |
+| Repo default testnet RPC did not resolve from this host | `getent hosts rpc.testnet.arc.network` → no output; JSON-RPC POST → empty body; `rpc.testnet.arc.io` answered `0x4cef52` in the same batch (2026-12-07, one host, one attempt) |
 | Peach endpoints, no-cache, 300 rpm, mainnet-only, `expect_amount_out` / `tx.amount_out_min` | `docs.peach.ag/api-reference/arc-aggregator` and `docs.peach.ag/documentation/arc/aggregator/overview` |
 | 10¹² unit factor | `10**(18-6)` = `1000000000000`; docs.arc.io "Stablecoin native model" wording quoted in §2 |
