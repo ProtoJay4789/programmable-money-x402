@@ -1,0 +1,21 @@
+{
+  "name": "x402-funding-quote-ts",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Runnable TypeScript example: an x402 buyer sees a Peach EURC->USDC funding quote on a measured USDC shortfall, funds, and retries",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc -p .",
+    "demo": "tsc -p . && node dist/main.js --mock",
+    "demo:stale": "tsc -p . && node dist/main.js --mock --stale-quote",
+    "demo:live": "tsc -p . && node dist/main.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2"
+  }
+}
