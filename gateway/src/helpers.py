@@ -13,6 +13,13 @@ import hmac
 import hashlib
 from typing import Any
 
+from dotenv import load_dotenv
+
+# Load .env BEFORE the config block reads os.getenv. Previously load_dotenv()
+# was called in gateway.py *after* these constants were imported, so a .env
+# created by following the README had no effect.
+load_dotenv()
+
 # ── Configuration (read from env) ──────────────────────────────────────────
 
 ARC_RPC_URL = os.getenv("ARC_RPC_URL", "https://rpc.testnet.arc.network")
@@ -62,6 +69,43 @@ def create_payment_challenge(tier: str) -> dict[str, Any]:
     }
 
 
+# ── REPLAY PROTECTION (Arthur, 2026-12-13) ────────────────────────────────────────────────────
+# Measured defect: verify_proof() checked the HMAC and the time window and nothing else, so ONE
+# proof stayed valid for its entire 30-minute window, unlimited times. A captured Authorization
+# header bought the same endpoint all afternoon — for a per-request gateway that is the revenue
+# model leaking, not an edge case. Grep for a nonce store before this patch: zero hits.
+#
+# Shape: remember every accepted nonce until its own `valid_before` passes, then forget it. The
+# expiry is per-proof, so no separate TTL knob can drift from the window it is meant to cover.
+_SEEN_NONCES: dict[str, int] = {}
+
+
+def _purge_expired(now: int) -> None:
+    """Drop nonces whose window has closed.
+
+    Runs on EVERY check, not past a size threshold. My first version skipped below 512 entries —
+    which made "an expired nonce is forgotten" false in exactly the low-traffic case the unit test
+    probes, i.e. the guard was true only where it was never exercised. The cost is safe: only VALID
+    proofs are ever inserted (the signature is checked first), so the dict is bounded by real paid
+    traffic inside one 30-minute window, and an attacker cannot grow it.
+    """
+    for n, exp in list(_SEEN_NONCES.items()):
+        if exp <= now:
+            del _SEEN_NONCES[n]
+
+
+def nonce_already_used(nonce: str, now: int | None = None) -> bool:
+    """True when this nonce was already accepted. Also purges expired entries on the way."""
+    now = int(time.time()) if now is None else now
+    _purge_expired(now)
+    return nonce in _SEEN_NONCES
+
+
+def remember_nonce(nonce: str, valid_before: int) -> None:
+    """Record an accepted nonce until its proof window closes."""
+    _SEEN_NONCES[nonce] = int(valid_before)
+
+
 def verify_proof(
     amount: str,
     recipient: str,
@@ -88,4 +132,12 @@ def verify_proof(
     ).hexdigest()
 
     # Constant-time comparison
-    return hmac.compare_digest(signature, expected)
+    if not hmac.compare_digest(signature, expected):
+        return False
+
+    # Replay gate: a valid signature is not a fresh one. Checked AFTER the signature so an
+    # attacker cannot burn a nonce they cannot sign for, and recorded only on success.
+    if nonce_already_used(nonce, now):
+        return False
+    remember_nonce(nonce, valid_before)
+    return True

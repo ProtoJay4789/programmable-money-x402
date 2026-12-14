@@ -58,6 +58,7 @@ def _generate_tab_voucher_header(
         cumulative_amount=cumulative_amount,
         sequence_number=sequence_number,
         gateway_secret=GATEWAY_SECRET,
+        allowed_counterparty=RECIPIENT_ADDRESS or "0xTestRecipient",
     )
     return voucher_to_header(voucher)
 

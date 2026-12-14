@@ -44,12 +44,37 @@ app = FastAPI(
     version="0.2.0",
 )
 
+# ── CORS: a wildcard origin and credentials cannot coexist (Arthur, 2026-12-13) ────────────────
+# Measured defect: allow_origins=["*"] together with allow_credentials=True. The CORS spec forbids
+# a wildcard origin when credentials are allowed, so browsers drop the response — the playground
+# failed silently while the config read as "open to everyone" to an auditor. Both halves were wrong
+# in opposite directions.
+#
+# Now: origins come from CORS_ORIGINS (comma-separated). Unset -> no cross-origin browser access at
+# all, which is the correct default for a payments API. Credentials are allowed ONLY when an explicit
+# list is configured, because that is the only combination the spec permits.
+_CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]
+
+# ── SIMULATION ENDPOINTS MINT VALID PROOFS (Arthur, 2026-12-13) ────────────────────────────────
+# Measured defect: /v1/simulate-pay and /v1/simulate-tab-voucher are UNAUTHENTICATED and
+# UNCONDITIONAL, and both return proofs the gateway accepts. Deployed as-is, anyone can mint access
+# to every paid endpoint for free — the payment gate is decorative. This is the single most serious
+# finding of the OWASP pass, worse than the replay gap because it needs no captured header at all.
+#
+# Default OFF. 404 rather than 403, so a probe cannot tell the route exists. Tests turn it on
+# explicitly through conftest.py, which is the only place it should ever be on.
+ALLOW_SIMULATION = os.getenv("ALLOW_SIMULATION", "0").strip().lower() in ("1", "true", "yes")
+
+
+def _simulation_only() -> None:
+    if not ALLOW_SIMULATION:
+        raise HTTPException(status_code=404, detail="Not Found")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_CORS_ORIGINS,
+    allow_credentials=bool(_CORS_ORIGINS),
+    allow_methods=["GET", "POST"],
+    allow_headers=["Authorization", "Content-Type", "X-Tab-Voucher"],
 )
 
 # ── Models ──────────────────────────────────────────────────────────────────
@@ -228,8 +253,11 @@ async def stream_data(
 async def simulate_payment(proof: PaymentProof):
     """Simulate a payment for testing — generates a valid HMAC proof.
 
+    GATED 2026-12-13: 404 unless ALLOW_SIMULATION is set. This endpoint mints working proofs.
+
     In production, this would be handled by a facilitator (Q402, Coinbase CDP).
     """
+    _simulation_only()
     # Generate a valid proof for the given params
     now = int(time.time())
     if proof.validAfter == 0:
@@ -275,6 +303,7 @@ async def simulate_tab_voucher(
     sequence_number: int = 1,
 ):
     """Generate a valid tab voucher for testing."""
+    _simulation_only()
     voucher = sign_voucher(
         channel_id=channel_id,
         cumulative_amount=cumulative_amount,

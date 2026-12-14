@@ -317,6 +317,7 @@ def sign_voucher(
     gateway_secret: str,
     session_public_key: str = "aabbccdd" * 4,
     session_registration: str | None = None,
+    allowed_counterparty: str = "0xTestRecipient",
 ) -> SignedVoucher:
     """Sign a voucher with HMAC for simulation/testing.
 
@@ -328,7 +329,7 @@ def sign_voucher(
         reg = _json.dumps({
             "maxAmount": 1000000,
             "expiresAt": int(time.time()) + 3600,
-            "allowedCounterparty": "0xTestRecipient",
+            "allowedCounterparty": allowed_counterparty,
             "sessionPubkey": session_public_key,
             "nonce": 42,
         })
